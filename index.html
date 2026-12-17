@@ -825,7 +825,7 @@ table.data-table th {
               </div>
             </div>
             <div class="status-msg">
-              問題画面では4択タップでも、右下の「マイク」ボタンを押して口頭でも解答できます。「スタート」「ストップ」「分からない」「次に進んで」「ネクスト」「もう1回」の音声操作に対応しています。設定に戻るときは下部「車内」タブを押してください。
+              問題の読み上げが終わってから10秒タイマーがスタートします（読上中の早期タップも正解判定されます）。読み間違いを見つけた場合は、設定（歯車アイコン）の「読み上げ辞書」からひらがな指定を追加できます。問題画面では4択タップと右下「マイク」ボタンの口頭解答の両対応です。
             </div>
             <button type="button" class="btn btn-primary btn-lg" onclick="enterCarPlayStage()">この条件で車内モードを開始</button>
           </div>
@@ -1228,6 +1228,15 @@ table.data-table th {
             </div>
           </div>
           <div>
+            <label class="label" for="pc-custom-readings">読み上げ辞書（漢字・略語の読み補正／1行に「元の表記=ひらがな」）</label>
+            <textarea class="textarea" id="pc-custom-readings" style="min-height:76px;" placeholder="例:&#10;首長=しゅちょう&#10;択捉島=えとろふとう&#10;自治体=じちたい"></textarea>
+            <div class="flex-row" style="margin-top: var(--space-xs);">
+              <button type="button" class="btn btn-sm btn-primary" onclick="saveCustomReadingsFrom('pc')">読み上げ辞書を保存</button>
+              <button type="button" class="btn btn-sm btn-soft" onclick="testCustomReadingsFrom('pc')">先頭1行をテスト読上</button>
+            </div>
+            <div class="label" style="margin:4px 0 0;">※主要用語・島名・略語（首長・択捉島・市場・CPTPP等）は内蔵辞書で補正済みです。端末で気になった語だけ追加してください。</div>
+          </div>
+          <div>
             <label class="label" for="pc-manual-import">手動採点ログ取り込み（JSONバックアップ または TSV形式）</label>
             <textarea class="textarea" id="pc-manual-import" placeholder="例: Q001	1&#10;Q002	0 または バックアップJSON"></textarea>
             <div class="flex-row" style="margin-top: var(--space-xs);">
@@ -1315,7 +1324,15 @@ table.data-table th {
           </div>
         </div>
         <div class="flex-row">
-          <button type="button" class="btn btn-sm btn-soft" onclick="speakJapanese('これは日本語音声のテスト読み上げです。')">音声テスト</button>
+          <button type="button" class="btn btn-sm btn-soft" onclick="speakJapanese('地方公共団体の首長は、二元代表制のもとで住民が直接選挙します。')">公民サンプル音声テスト</button>
+        </div>
+        <div style="border-top:var(--hairline);padding-top:var(--space-sm);margin-top:var(--space-xs);" class="grid-gap-sm">
+          <label class="label" for="modal-custom-readings" style="margin:0;">読み上げ辞書（漢字の読み補正／1行に「元の表記=ひらがな」）</label>
+          <textarea class="textarea" id="modal-custom-readings" style="min-height:76px;" placeholder="例:&#10;首長=しゅちょう&#10;択捉島=えとろふとう"></textarea>
+          <div class="flex-row">
+            <button type="button" class="btn btn-sm btn-primary" onclick="saveCustomReadingsFrom('modal')">読み上げ辞書を保存</button>
+            <button type="button" class="btn btn-sm btn-soft" onclick="testCustomReadingsFrom('modal')">先頭1行をテスト読上</button>
+          </div>
         </div>
       </div>
       <div class="panel grid-gap-sm">
@@ -1413,7 +1430,8 @@ let appState = {
   pendingVerifyKeys: [], // Canonical keys awaiting confirmation in GAS
   printSets: {},         // { code: [qId1..qId20] }
   printCounter: 1,
-  diagrams: {}           // { qId: { mode: 'svg'|'photo', seed: 0|1|2, photoDataUrl?: string, remoteUrl?: string } }
+  diagrams: {},          // { qId: { mode: 'svg'|'photo', seed: 0|1|2, photoDataUrl?: string, remoteUrl?: string } }
+  customReadings: {}     // { "元の表記": "ひらがな" }
 };
 
 let masteryMap = {};
@@ -1423,7 +1441,7 @@ let carUiMode = "setup";
 let studyUiMode = "setup";
 let cardsSubMode = "cards";
 
-let carSession = { list: [], idx: 0, results: [], syncedCount: 0, startMs: 0, timerId: null, answered: false, running: false, currentChoices: [], currentAns: "", currentPromptSpeak: "" };
+let carSession = { list: [], idx: 0, results: [], syncedCount: 0, startMs: 0, timerStarted: false, elapsedBeforePauseMs: 0, timerId: null, answered: false, running: false, currentChoices: [], currentAns: "", currentPromptSpeak: "" };
 let studySession = { list: [], idx: 0, results: [], syncedCount: 0, answered: false, currentChoices: [], currentAns: "", currentPromptSpeak: "", currentAnsSpeak: "", currentModeKey: "study_choice" };
 let currentPrintSet = { code: "", ids: [], pdfBlobUrl: "" };
 let calYear = 2026;
@@ -1522,7 +1540,8 @@ function persistState() {
     pendingVerifyKeys: (appState.pendingVerifyKeys || []).slice(-250),
     printSets: appState.printSets || {},
     printCounter: appState.printCounter || 1,
-    diagrams: appState.diagrams || {}
+    diagrams: appState.diagrams || {},
+    customReadings: appState.customReadings || {}
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -1546,6 +1565,7 @@ function loadInitialState() {
         appState.printSets = saved.printSets && typeof saved.printSets === "object" ? saved.printSets : {};
         appState.printCounter = Number(saved.printCounter) || 1;
         appState.diagrams = saved.diagrams && typeof saved.diagrams === "object" ? saved.diagrams : {};
+        appState.customReadings = saved.customReadings && typeof saved.customReadings === "object" ? saved.customReadings : {};
       }
     }
   } catch (e) {}
@@ -1587,8 +1607,48 @@ function pickNaturalJapaneseVoice(jaVoices, genderPref) {
   return jaVoices[0];
 }
 
+const TTS_READING_DICT = {"ASEAN+3":"アセアン、プラスさん","ASEAN10か国":"アセアンじっかこく","ASEAN10":"アセアンじゅう","MERCOSUR":"メルコスール","UNESCO":"ユネスコ","UNHCR":"ユーエヌエイチシーアール","UNICEF":"ユニセフ","ASEAN":"アセアン","BRICS":"ブリックス","CPTPP":"シーピーティーピーピー","USMCA":"ユーエスエムシーエー","PM2.5":"ピーエムにてんご","SDGs":"エスディージーズ","APEC":"エイペック","GATT":"ガット","IAEA":"アイエーイーエー","JICA":"ジャイカ","NIES":"ニーズ","RCEP":"アールセップ","CO2":"シーオーツー","CSR":"シーエスアール","EEZ":"イーイーゼット","EPA":"イーピーエー","ESG":"イーエスジー","FIT":"フィット","FTA":"エフティーエー","G20":"ジーにじゅう","GDP":"ジーディーピー","ICJ":"アイシージェー","ICT":"アイシーティー","ILO":"アイエルオー","IMF":"アイエムエフ","NGO":"エヌジーオー","NPO":"エヌピーオー","NPT":"エヌピーティー","ODA":"オーディーエー","PKO":"ピーケーオー","POS":"ポス","PPP":"ピーピーピー","WHO":"ダブリューエイチオー","WTO":"ダブリューティーオー","G7":"ジーセブン","EU":"イーユー","IT":"アイティー","NZ":"ニュージーランド","PL":"ピーエル","3R":"スリーアール","5R":"ファイブアール","km2":"へいほうキロメートル","km":"キロメートル","mm":"ミリメートル","℃":"ど","188":"いちはちはち","110":"ひゃくとお","119":"いちいちきゅう","171":"いちなないち","118":"いちいちはち","177":"いちなななな","日中韓、豪、NZ":"にっちゅうかん、オーストラリア、ニュージーランド","日中韓・豪・NZ":"にっちゅうかん、オーストラリア、ニュージーランド","歯舞群島":"はぼまいぐんとう","色丹島":"しこたんとう","国後島":"くなしりとう","択捉島":"えとろふとう","得撫島":"うるっぷとう","沖ノ鳥島":"おきのとりしま","南鳥島":"みなみとりしま","与那国島":"よなぐにじま","西表島":"いりおもてじま","魚釣島":"うおつりじま","北小島":"きたこじま","南小島":"みなみこじま","久場島":"くばじま","隠岐の島町":"おきのしまちょう","隠岐島":"おきのしま","佐渡島":"さどがしま","対馬":"つしま","壱岐":"いき","済州島":"ちぇじゅとう","樺太":"からふと","尖閣諸島":"せんかくしょとう","小笠原諸島":"おがさわらしょとう","先島諸島":"さきしましょとう","千島列島":"ちしまれっとう","北方四島":"ほっぽうよんとう","北方領土":"ほっぽうりょうど","李承晩":"りしょうばん","水俣病":"みなまたびょう","水俣市":"みなまたし","水俣条約":"みなまたじょうやく","四日市":"よっかいち","米英仏ロ中":"べいえいふつろちゅう","日露通好条約":"にちろつうこうじょうやく","日ソ共同宣言":"にっそきょうどうせんげん","日韓基本条約":"にっかんきほんじょうやく","日中共同声明":"にっちゅうきょうどうせいめい","日中韓":"にっちゅうかん","日朝首脳会談":"にっちょうしゅのうかいだん","日米欧":"にちべいおう","欧米":"おうべい","日章旗":"にっしょうき","旭日旗":"きょくじつき","君が代":"きみがよ","夕張市":"ゆうばりし","足尾銅山鉱毒事件":"あしおどうざんこうどくじけん","足尾鉱毒病":"あしおこうどくびょう","もやい直し":"もやいなおし","地方自治の本旨":"ちほうじちのほんし","二元代表制":"にげんだいひょうせい","議院内閣制":"ぎいんないかくせい","政令指定都市":"せいれいしていとし","中核市":"ちゅうかくし","特別区":"とくべつく","広域連合":"こういきれんごう","地方公共団体":"ちほうこうきょうだんたい","基礎自治体":"きそじちたい","自治体財政健全化法":"じちたいざいせいけんぜんかほう","地方分権一括法":"ちほうぶんけんいっかつほう","国地方係争処理委員会":"くにちほうけいそうしょりいいんかい","機関委任事務":"きかんいにんじむ","法定受託事務":"ほうていじゅたくじむ","自治事務":"じちじむ","自主事務":"じしゅじむ","固有事務":"こゆうじむ","事務監査請求":"じむかんさせいきゅう","法定外普通税":"ほうていがいふつうぜい","法定外目的税":"ほうていがいもくてきぜい","法定外税":"ほうていがいぜい","地方交付税交付金":"ちほうこうふぜいこうふきん","国庫支出金":"こっこししゅつきん","自主財源":"じしゅざいげん","依存財源":"いぞんざいげん","一般財源":"いっぱんざいげん","経常財源":"けいじょうざいげん","地方債":"ちほうさい","公債費":"こうさいひ","住民税均等割":"じゅうみんぜいきんとうわり","返礼品":"へんれいひん","直接請求権":"ちょくせつせいきゅうけん","不信任の議決":"ふしんにんのぎけつ","不信任議決権":"ふしんにんぎけつけん","不信任決議":"ふしんにんけつぎ","再議権":"さいぎけん","解職":"かいしょく","改廃":"かいはい","付議":"ふぎ","請願権":"せいがんけん","請願":"せいがん","被選挙権":"ひせんきょけん","有権者":"ゆうけんしゃ","首長":"しゅちょう","是正":"ぜせい","監査委員":"かんさいいん","歳入":"さいにゅう","歳出":"さいしゅつ","財政再生団体":"ざいせいさいせいだんたい","平成の大合併":"へいせいのだいがっぺい","明治の大合併":"めいじのだいがっぺい","道州制":"どうしゅうせい","自治基本条例":"じちきほんじょうれい","自主法":"じしゅほう","市区町村長":"しくちょうそんちょう","市区町村":"しくちょうそん","市町村":"しちょうそん","条例":"じょうれい","政令":"せいれい","不服":"ふふく","裁定機関":"さいていきかん","可処分所得":"かしょぶんしょとく","非消費支出":"ひしょうひししゅつ","消費支出":"しょうひししゅつ","実収入":"じつしゅうにゅう","財産所得":"ざいさんしょとく","財産収入":"ざいさんしゅうにゅう","事業収入":"じぎょうしゅうにゅう","希少性":"きしょうせい","消費者主権":"しょうひしゃしゅけん","契約自由の原則":"けいやくじゆうのげんそく","製造物責任法":"せいぞうぶつせきにんほう","無過失責任":"むかしつせきにん","過失責任":"かしつせきにん","不利益事実の不告知":"ふりえきじじつのふこくち","特定商取引法":"とくていしょうとりひきほう","内容証明郵便":"ないようしょうめいゆうびん","電磁的記録":"でんじてききろく","卸売業者":"おろしうりぎょうしゃ","小売業者":"こうりぎょうしゃ","卸売市場":"おろしうりしじょう","卸売段階":"おろしうりだんかい","卸売価格":"おろしうりかかく","自主企画商品":"じしゅきかくしょうひん","流通の合理化":"りゅうつうのごうりか","多重債務":"たじゅうさいむ","自己破産":"じこはさん","信用情報機関":"しんようじょうほうきかん","債務":"さいむ","債券":"さいけん","債権":"さいけん","免除":"めんじょ","剥奪":"はくだつ","未成年者取り消し権":"みせいねんしゃとりけしけん","成年年齢":"せいねんねんれい","形のある「財」":"かたちのある、ざい","形のある財":"かたちのあるざい","財やサービス":"ざいやサービス","財・サービス":"ざいとサービス","「財」":"「ざい」","文化財":"ぶんかざい","立証":"りっしょう","補填":"ほてん","悪質商法":"あくしつしょうほう","生産の三要素":"せいさんのさんようそ","技術革新":"ぎじゅつかくしん","公企業":"こうきぎょう","私企業":"しきぎょう","公営企業":"こうえいきぎょう","個人企業":"こじんきぎょう","協同組合":"きょうどうくみあい","系列企業":"けいれつきぎょう","下請け企業":"したうけきぎょう","下請け":"したうけ","合名会社":"ごうめいがいしゃ","有限会社":"ゆうげんがいしゃ","持株会社":"もちかぶがいしゃ","株主総会":"かぶぬしそうかい","取締役会":"とりしまりやくかい","取締役":"とりしまりやく","監査役会":"かんさやくかい","証券取引所":"しょうけんとりひきじょ","所有と経営の分離":"しょゆうとけいえいのぶんり","有限責任":"ゆうげんせきにん","無限責任":"むげんせきにん","連帯責任":"れんたいせきにん","第三セクター":"だいさんセクター","損益計算書":"そんえきけいさんしょ","貸借対照表":"たいしゃくたいしょうひょう","財務諸表":"ざいむしょひょう","有価証券":"ゆうかしょうけん","公認会計士":"こうにんかいけいし","利潤":"りじゅん","配当":"はいとう","出資":"しゅっし","負債":"ふさい","純資産":"じゅんしさん","法令遵守":"ほうれいじゅんしゅ","企業統治":"きぎょうとうち","労働三権":"ろうどうさんけん","労働三法":"ろうどうさんぽう","団結権":"だんけつけん","団体交渉権":"だんたいこうしょうけん","団体行動権":"だんたいこうどうけん","争議権":"そうぎけん","労働争議":"ろうどうそうぎ","不当労働行為":"ふとうろうどうこうい","労働基準監督署":"ろうどうきじゅんかんとくしょ","労働関係調整法":"ろうどうかんけいちょうせいほう","斡旋":"あっせん","調停":"ちょうてい","仲裁":"ちゅうさい","男女雇用機会均等法":"だんじょこようきかいきんとうほう","男女共同参画社会基本法":"だんじょきょうどうさんかくしゃかいきほんほう","同一労働同一賃金":"どういつろうどうどういつちんぎん","年功序列":"ねんこうじょれつ","終身雇用":"しゅうしんこよう","裁量労働制":"さいりょうろうどうせい","法定労働時間":"ほうていろうどうじかん","割増賃金":"わりましちんぎん","労使協定":"ろうしきょうてい","労使紛争":"ろうしふんそう","勤労者":"きんろうしゃ","解雇権濫用":"かいこけんらんよう","二重構造":"にじゅうこうぞう","従業者規模":"じゅうぎょうしゃきぼ","産業の空洞化":"さんぎょうのくうどうか","市場経済":"しじょうけいざい","市場価格":"しじょうかかく","市場競争":"しじょうきょうそう","株式市場":"かぶしきしじょう","証券市場":"しょうけんしじょう","金融市場":"きんゆうしじょう","労働市場":"ろうどうしじょう","外国為替市場":"がいこくかわせしじょう","公開市場操作":"こうかいしじょうそうさ","自由な市場":"じゆうなしじょう","市場の":"しじょうの","市場を":"しじょうを","市場で":"しじょうで","市場が":"しじょうが","市場に":"しじょうに","市場は":"しじょうは","「市場」":"「しじょう」","市場から":"しじょうから","単一市場化":"たんいつしじょうか","均衡価格":"きんこうかかく","寡占価格":"かせんかかく","寡占":"かせん","独占禁止法":"どくせんきんしほう","独占価格":"どくせんかかく","私的独占":"してきどくせん","公正取引委員会":"こうせいとりひきいいんかい","課徴金":"かちょうきん","排除命令":"はいじょめいれい","入札談合":"にゅうさつだんごう","談合":"だんごう","神の見えざる手":"かみのみえざるて","自由放任":"じゆうほうにん","間接金融":"かんせつきんゆう","直接金融":"ちょくせつきんゆう","公的金融":"こうてききんゆう","発券銀行":"はっけんぎんこう","日本銀行券":"にっぽんぎんこうけん","日本政策金融公庫":"にっぽんせいさくきんゆうこうこ","預金保険機構":"よきんほけんきこう","信用創造":"しんようそうぞう","預金通貨":"よきんつうか","当座預金":"とうざよきん","量的緩和政策":"りょうてきかんわせいさく","量的緩和":"りょうてきかんわ","買いオペ":"かいオペ","売りオペ":"うりオペ","管理通貨制度":"かんりつうかせいど","金本位制度":"きんほんいせいど","不換紙幣":"ふかんしへい","物価指数":"ぶっかしすう","消費者物価指数":"しょうひしゃぶっかしすう","企業物価指数":"きぎょうぶっかしすう","国内総生産":"こくないそうせいさん","国民総所得":"こくみんそうしょとく","経常収支":"けいじょうしゅうし","完全失業率":"かんぜんしつぎょうりつ","実質賃金指数":"じっしつちんぎんしすう","付加価値":"ふかかち","需要過多":"じゅようかた","社債":"しゃさい","国債":"こくさい","建設国債":"けんせつこくさい","特例国債":"とくれいこくさい","手形":"てがた","融資":"ゆうし","破綻":"はたん","為替介入":"かわせかいにゅう","為替相場":"かわせそうば","為替変動":"かわせへんどう","円高":"えんだか","円安":"えんやす","ドル安":"どるやす","財政投融資":"ざいせいとうゆうし","緊縮財政":"きんしゅくざいせい","特別会計":"とくべつかいけい","一般会計":"いっぱんかいけい","基礎的財政収支":"きそてきざいせいしゅうし","公債依存度":"こうさいいぞんど","公債":"こうさい","直間比率":"ちょっかんひりつ","直接税":"ちょくせつぜい","間接税":"かんせつぜい","納税者":"のうぜいしゃ","担税者":"たんぜいしゃ","租税収入":"そぜいしゅうにゅう","租税負担":"そぜいふたん","租税":"そぜい","累進課税":"るいしんかぜい","累進税率":"るいしんぜいりつ","累進性":"るいしんせい","逆進性":"ぎゃくしんせい","軽減税率":"けいげんぜいりつ","標準税率":"ひょうじゅんぜいりつ","飲食料品":"いんしょくりょうひん","定期購読":"ていきこうどく","固定資産税":"こていしさんぜい","相続税":"そうぞくぜい","受益者負担":"じゅえきしゃふたん","特別徴収":"とくべつちょうしゅう","所得の再分配":"しょとくのさいぶんぱい","国民負担率":"こくみんふたんりつ","社会保険":"しゃかいほけん","公的扶助":"こうてきふじょ","社会福祉":"しゃかいふくし","公衆衛生":"こうしゅうえいせい","国民皆保険":"こくみんかいほけん","国民皆年金":"こくみんかいねんきん","世代間扶養方式":"せだいかんふようほうしき","積立方式":"つみたてほうしき","賦課":"ふか","第1号被保険者":"だいいちごうひほけんしゃ","第2号被保険者":"だいにごうひほけんしゃ","被保険者":"ひほけんしゃ","後期高齢者医療制度":"こうきこうれいしゃいりょうせいど","高額療養費制度":"こうがくりょうようひせいど","保険診療":"ほけんしんりょう","自由診療":"じゆうしんりょう","窓口負担":"まどぐちふたん","生活保護法":"せいかつほごほう","困窮":"こんきゅう","老齢":"ろうれい","労災保険":"ろうさいほけん","高福祉高負担":"こうふくしこうふたん","低福祉低負担":"ていふくしていふたん","超高齢社会":"ちょうこうれいしゃかい","高齢化率":"こうれいかりつ","高齢化社会":"こうれいかしゃかい","高齢社会":"こうれいしゃかい","生産年齢人口":"せいさんねんれいじんこう","年少人口":"ねんしょうじんこう","老年人口":"ろうねんじんこう","従属人口指数":"じゅうぞくじんこうしすう","労働力人口":"ろうどうりょくじんこう","健康寿命":"けんこうじゅみょう","平均寿命":"へいきんじゅみょう","四大公害病":"よんだいこうがいびょう","水質汚濁":"すいしつおだく","大気汚染":"たいきおせん","土壌汚染":"どじょうおせん","汚染者負担の原則":"おせんしゃふたんのげんそく","環境影響評価法":"かんきょうえいきょうひょうかほう","循環型社会形成推進基本法":"じゅんかんがたしゃかいけいせいすいしんきほんほう","廃棄物":"はいきぶつ","再資源化":"さいしげんか","過疎化":"かそか","過疎":"かそ","スプロール現象":"すぷろーるげんしょう","硫黄酸化物":"いおうさんかぶつ","窒素酸化物":"ちっそさんかぶつ","成層圏":"せいそうけん","紫外線":"しがいせん","皮膚がん":"ひふがん","過放牧":"かほうぼく","灌漑":"かんがい","砂漠化":"さばくか","酸性雨":"さんせいう","越境汚染":"えっきょうおせん","湖沼":"こしょう","生態系":"せいたいけい","食物連鎖":"しょくもつれんさ","水銀":"すいぎん","放射性廃棄物":"ほうしゃせいはいきぶつ","放射性物質":"ほうしゃせいぶっしつ","使用済み核燃料":"しようずみかくねんりょう","最終処分場":"さいしゅうしょぶんじょう","核分裂":"かくぶんれつ","化石燃料":"かせきねんりょう","埋蔵量":"まいぞうりょう","固定価格買取制度":"こていかかくかいとりせいど","平地面積":"へいちめんせき","排出枠":"はいしゅつわく","排出量取引制度":"はいしゅつりょうとりひきせいど","炭素税":"たんそぜい","脱炭素":"だつたんそ","温室効果ガス":"おんしつこうかガス","主権国家":"しゅけんこっか","主権平等の原則":"しゅけんびょうどうのげんそく","内政不干渉の原則":"ないせいふかんしょうのげんそく","内政不干渉":"ないせいふかんしょう","公海自由の原則":"こうかいじゆうのげんそく","先占の原則":"せんせんのげんそく","国際慣習法":"こくさいかんしゅうほう","不文の":"ふぶんの","領海基線":"りょうかいきせん","排他的経済水域":"はいたてきけいざいすいいき","接続水域":"せつぞくすいいき","大陸棚":"たいりくだな","無害通航":"むがいつうこう","領土":"りょうど","領海":"りょうかい","領空":"りょうくう","公海":"こうかい","沿岸国":"えんがんこく","内水":"ないすい","大気圏内":"たいきけんない","大気圏外":"たいきけんがい","国際司法裁判所":"こくさいしほうさいばんしょ","国際刑事裁判所":"こくさいけいじさいばんしょ","常設仲裁裁判所":"じょうせつちゅうさいさいばんしょ","強制管轄権":"きょうせいかんかつけん","付託":"ふたく","拿捕":"だほ","査証":"さしょう","旅券":"りょけん","批准":"ひじゅん","調印":"ちょういん","採択":"さいたく","割譲":"かつじょう","租借":"そしゃく","既成事実化":"きせいじじつか","実効支配":"じっこうしはい","岩礁":"がんしょう","巡視船":"じゅんしせん","海上保安庁":"かいじょうほあんちょう","外局":"がいきょく","護岸工事":"ごがんこうじ","入国管理局":"にゅうこくかんりきょく","入植地":"にゅうしょくち","国家承認":"こっかしょうにん","拉致問題":"らちもんだい","特定失踪者":"とくていしっそうしゃ","安否確認":"あんぴかくにん","安全保障理事会":"あんぜんほしょうりじかい","常任理事国":"じょうにんりじこく","非常任理事国":"ひじょうにんりじこく","信託統治理事会":"しんたくとうちりじかい","経済社会理事会":"けいざいしゃかいりじかい","緊急特別総会":"きんきゅうとくべつそうかい","拒否権":"きょひけん","勧告":"かんこく","法的拘束力":"ほうてきこうそくりょく","平和維持活動":"へいわいじかつどう","停戦監視":"ていせんかんし","武装解除":"ぶそうかいじょ","文民":"ぶんみん","地域主義":"ちいきしゅぎ","関税同盟":"かんぜいどうめい","経済連携協定":"けいざいれんけいきょうてい","自由貿易協定":"じゆうぼうえききょうてい","南北問題":"なんぼくもんだい","南南問題":"なんなんもんだい","東西問題":"とうざいもんだい","一次産品":"いちじさんぴん","最貧国":"さいひんこく","新興国":"しんこうこく","一帯一路":"いったいいちろ","債務の罠":"さいむのわな","貸与":"たいよ","円借款":"えんしゃっかん","政府借款":"せいふしゃっかん","贈与比率":"ぞうよひりつ","無償資金協力":"むしょうしきんきょうりょく","政府開発援助":"せいふかいはつえんじょ","開発協力大綱":"かいはつきょうりょくたいこう","通常予算分担率":"つうじょうよさんぶんたんりつ","分担率":"ぶんたんりつ","累積排出責任":"るいせきはいしゅつせきにん","核拡散防止条約":"かくかくさんぼうしじょうやく","核兵器禁止条約":"かくへいききんしじょうやく","包括的核実験禁止条約":"ほうかつてきかくじっけんきんしじょうやく","部分的核実験停止条約":"ぶぶんてきかくじっけんていしじょうやく","戦略兵器削減条約":"せんりゃくへいきさくげんじょうやく","対人地雷全面禁止条約":"たいじんじらいぜんめんきんしじょうやく","武器貿易条約":"ぶきぼうえきじょうやく","非人道性":"ひじんどうせい","核の抑止力":"かくのよくしりょく","核抑止":"かくよくし","核の傘":"かくのかさ","威嚇":"いかく","非核三原則":"ひかくさんげんそく","専守防衛":"せんしゅぼうえい","集団的自衛権":"しゅうだんてきじえいけん","集団安全保障":"しゅうだんあんぜんほしょう","経済安全保障":"けいざいあんぜんほしょう","人間の安全保障":"にんげんのあんぜんほしょう","軍拡":"ぐんかく","軍縮":"ぐんしゅく","査察":"ささつ","捕虜":"ほりょ","傷病者":"しょうびょうしゃ","迫害":"はくがい","国内避難民":"こくないひなんみん","難民認定":"なんみんにんてい","人道的配慮":"じんどうてきはいりょ","異文化理解":"いぶんかりかい","同化政策":"どうかせいさく","排外主義":"はいがいしゅぎ","多文化共生":"たぶんかきょうせい","非政府組織":"ひせいふそしき","特定非営利活動法人":"とくていひえいりかつどうほうじん","持続可能な開発目標":"じぞくかのうなかいはつもくひょう","国連難民高等弁務官事務所":"こくれんなんみんこうとうべんむかんじむしょ","国際連合教育科学文化機関":"こくさいれんごうきょういくかがくぶんかきかん","世界遺産条約":"せかいいさんじょうやく","1日8時間":"いちにちはちじかん","1日7時間":"いちにちななじかん","1日6時間":"いちにちろくじかん","1日9時間":"いちにちくじかん","1日10時間":"いちにちじゅうじかん","1日12時間":"いちにちじゅうにじかん","1日何時間":"いちにちなんじかん","1日の生活":"いちにちのせいかつ","1日あたり":"いちにちあたり","8日以内":"ようかいない","8日間":"ようかかん","8日後":"ようかご","10日以内":"とおかいない","20日以内":"はつかいない","20日間":"はつかかん","1国1票":"いっこくいっぴょう","1株につき1票":"ひとかぶにつきいっぴょう","1社":"いっしゃ","2国間":"にこくかん","2島":"にとう","四島":"よんとう","3桁":"さんけた","1海里":"いちかいり","12海里":"じゅうにかいり","24海里":"にじゅうよんかいり","100海里":"ひゃくかいり","200海里":"にひゃくかいり","370海里":"さんびゃくななじゅうかいり","50分の1":"ごじゅうぶんのいち","3分の1":"さんぶんのいち","10分の1":"じゅうぶんのいち","1人":"ひとり","1位":"いちい","2位":"にい","3位":"さんい","6位":"ろくい","1割":"いちわり","3割":"さんわり","4割":"よんわり","5割":"ごわり","7割":"ななわり","8割":"はちわり","10割":"じゅうわり","10か国":"じっかこく","11か国":"じゅういっかこく","20か国":"にじっかこく","21か国":"にじゅういっかこく","51か国":"ごじゅういっかこく","190か国":"ひゃくきゅうじっかこく","2.15ドル":"にてんいちごドル","99.7％":"きゅうじゅうきゅうてんななパーセント","99.7%":"きゅうじゅうきゅうてんななパーセント","29.1％":"にじゅうきゅうてんいちパーセント","7.0%":"ななてんぜろパーセント","0.3％":"れいてんさんパーセント","1852m":"せんはっぴゃくごじゅうにメートル","3232市町村":"さんぜんにひゃくさんじゅうにしちょうそん","1727":"せんななひゃくにじゅうなな","1000万円":"いっせんまんえん","行い":"おこない","行う":"おこなう","行った":"おこなった","行われ":"おこなわれ","行える":"おこなえる","行われる":"おこなわれる","行っている":"おこなっている","行われて":"おこなわれて","行わずに":"おこなわずに","行え":"おこなえ","施行":"しこう"};
+let cachedTtsRegex = null;
+let cachedTtsMap = null;
+let cachedCustomSig = "";
+
+function escapeRegexLiteral(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function getCompiledTtsMatcher() {
+  const custom = (appState && appState.customReadings && typeof appState.customReadings === "object") ? appState.customReadings : {};
+  const sig = JSON.stringify(custom);
+  if (cachedTtsRegex && cachedTtsMap && sig === cachedCustomSig) {
+    return { re: cachedTtsRegex, map: cachedTtsMap };
+  }
+  const merged = Object.assign({}, TTS_READING_DICT);
+  Object.keys(custom).forEach(k => {
+    const key = String(k || "").trim();
+    const val = String(custom[k] || "").trim();
+    if (key && val) merged[key] = val;
+  });
+  const keys = Object.keys(merged).sort((a, b) => b.length - a.length);
+  cachedTtsRegex = keys.length ? new RegExp(keys.map(escapeRegexLiteral).join("|"), "g") : null;
+  cachedTtsMap = merged;
+  cachedCustomSig = sig;
+  return { re: cachedTtsRegex, map: cachedTtsMap };
+}
+
+function toSpeakableJapanese(text) {
+  let s = String(text || "").replace(/【\s*】/g, "、くうらん、");
+  s = s.replace(/[『』]/g, "");
+  // Pause cleanly at middle dots in lists while protecting katakana compounds (e.g. クーリング・オフ)
+  s = s.replace(/([\u4e00-\u9fff0-9A-Za-z])・(?=[\u4e00-\u9fff0-9A-Za-z])/g, "$1、");
+  const matcher = getCompiledTtsMatcher();
+  if (matcher.re) {
+    s = s.replace(matcher.re, m => matcher.map[m] !== undefined ? matcher.map[m] : m);
+  }
+  return s.replace(/\s+/g, " ").trim();
+}
+
 function speakJapanese(text, overrideRate, onEnd) {
-  const cleaned = String(text || "").replace(/【\s*】/g, "、空欄、").replace(/\s+/g, " ").trim();
+  const cleaned = toSpeakableJapanese(text);
   if (!("speechSynthesis" in window) || !cleaned) {
     if (typeof onEnd === "function") onEnd();
     return;
@@ -1617,7 +1677,7 @@ function speakJapanese(text, overrideRate, onEnd) {
     uttr.onend = done;
     uttr.onerror = done;
 
-    const estMs = Math.max(2500, Math.min(20000, cleaned.length * 220 / Math.max(0.5, rate) + 1800));
+    const estMs = Math.max(2500, Math.min(32000, cleaned.length * 165 / Math.max(0.5, rate) + 1800));
     speechFallbackTimer = setTimeout(done, estMs);
     window.speechSynthesis.speak(uttr);
   };
@@ -2151,7 +2211,7 @@ function enterCarPlayStage() {
   const level = document.getElementById("car-level").value;
   const masteryFilter = document.getElementById("car-mastery-filter").value;
   const pool = shuffleArray(filterQuestions({ unit, level, masteryFilter, mistag: "ALL" })).slice(0, 15);
-  carSession = { list: pool, idx: 0, results: [], syncedCount: 0, startMs: 0, timerId: null, answered: false, running: false, currentChoices: [], currentAns: "", currentPromptSpeak: "" };
+  carSession = { list: pool, idx: 0, results: [], syncedCount: 0, startMs: 0, timerStarted: false, elapsedBeforePauseMs: 0, timerId: null, answered: false, running: false, currentChoices: [], currentAns: "", currentPromptSpeak: "" };
   carUiMode = "play";
   document.getElementById("car-setup-panel").classList.add("hidden");
   document.getElementById("car-play-stage").classList.remove("hidden");
@@ -2172,13 +2232,43 @@ function updateCarStatusUi(stateText, badgeClass) {
   if (micLbl) micLbl.textContent = carMicActive ? "聴取中..." : "マイク";
 }
 
+function pauseCarTimer() {
+  if (carSession.timerId) {
+    clearInterval(carSession.timerId);
+    carSession.timerId = null;
+  }
+  if (carSession.timerStarted && carSession.startMs > 0) {
+    carSession.elapsedBeforePauseMs = Math.max(carSession.elapsedBeforePauseMs || 0, Date.now() - carSession.startMs);
+    carSession.startMs = 0;
+  }
+}
+
+function getCarElapsedSec() {
+  if (!carSession.timerStarted) return 0;
+  if (carSession.startMs > 0) return (Date.now() - carSession.startMs) / 1000;
+  return (carSession.elapsedBeforePauseMs || 0) / 1000;
+}
+
 function startCarTimer() {
   clearInterval(carSession.timerId);
-  carSession.startMs = Date.now();
+  carSession.timerId = null;
+  if (!carSession.running || carSession.answered) return;
+  carSession.timerStarted = true;
+  const baseMs = carSession.elapsedBeforePauseMs || 0;
+  if (baseMs >= 10000) {
+    carSession.startMs = 0;
+    const barDone = document.getElementById("car-timer-bar");
+    const elDone = document.getElementById("car-elapsed");
+    if (elDone) elDone.textContent = "10.0秒(停止)";
+    if (barDone) barDone.style.width = "0%";
+    return;
+  }
+  carSession.startMs = Date.now() - baseMs;
   const bar = document.getElementById("car-timer-bar");
   const elEl = document.getElementById("car-elapsed");
-  if (elEl) elEl.textContent = "0.0秒";
-  if (bar) bar.style.width = "100%";
+  const initSec = baseMs / 1000;
+  if (elEl) elEl.textContent = initSec.toFixed(1) + "秒";
+  if (bar) bar.style.width = Math.max(0, 100 - (initSec / 10) * 100) + "%";
 
   carSession.timerId = setInterval(() => {
     if (!carSession.running || carSession.answered) {
@@ -2193,28 +2283,28 @@ function startCarTimer() {
     if (elNow) elNow.textContent = displaySec.toFixed(1) + "秒";
     if (barNow) barNow.style.width = Math.max(0, 100 - (displaySec / 10) * 100) + "%";
     if (rawSec >= 10) {
+      carSession.elapsedBeforePauseMs = 10000;
       if (elNow) elNow.textContent = "10.0秒(停止)";
       clearInterval(carSession.timerId);
       carSession.timerId = null;
     }
-  }, 150);
+  }, 120);
 }
 
 function startCarPlayback() {
-  if (carSession.list.length === 0 || carSession.idx >= carSession.list.length) {
+  if (carSession.list.length === 0) return;
+  if (carSession.idx >= carSession.list.length) {
     enterCarPlayStage();
     return;
   }
   carSession.running = true;
-  startCarTimer();
   playCurrentCarAudio();
 }
 
 function stopCarMode(announce) {
+  pauseCarTimer();
   carSession.running = false;
   carIsSpeaking = false;
-  clearInterval(carSession.timerId);
-  carSession.timerId = null;
   stopSpeech();
   stopCarRecognition();
   syncCarPendingResults(false);
@@ -2226,12 +2316,22 @@ function playCurrentCarAudio() {
   const q = carSession.list[carSession.idx];
   if (!q) return;
   stopCarRecognition();
+  pauseCarTimer();
   carIsSpeaking = true;
   updateCarStatusUi("読上中", "");
+  const elNow = document.getElementById("car-elapsed");
+  const barNow = document.getElementById("car-timer-bar");
+  if (!carSession.timerStarted) {
+    if (elNow) elNow.textContent = "読上後開始";
+    if (barNow) barNow.style.width = "100%";
+  } else if (elNow) {
+    elNow.textContent = Math.min(10, (carSession.elapsedBeforePauseMs || 0) / 1000).toFixed(1) + "秒(停止)";
+  }
   speakJapanese(carSession.currentPromptSpeak, appState.voiceRate, () => {
     carIsSpeaking = false;
     if (!carSession.running || carSession.answered || currentTab !== "car" || carUiMode !== "play") return;
     updateCarStatusUi("解答待ち", "");
+    startCarTimer();
   });
 }
 
@@ -2263,6 +2363,9 @@ function renderCarQuestion() {
   const q = carSession.list[carSession.idx];
   const dir = document.getElementById("car-dir").value;
   carSession.answered = false;
+  carSession.startMs = 0;
+  carSession.timerStarted = false;
+  carSession.elapsedBeforePauseMs = 0;
 
   const isTermToContent = dir === "term_to_content";
   const promptText = isTermToContent ? ("「" + q.term + "」の説明として正しいものはどれですか。") : q.prompt;
@@ -2301,7 +2404,6 @@ function renderCarQuestion() {
   `;
 
   if (carSession.running) {
-    startCarTimer();
     playCurrentCarAudio();
   } else {
     updateCarStatusUi("待機中", "");
@@ -2315,7 +2417,7 @@ function submitCarChoice(btnEl) {
   clearInterval(carSession.timerId);
   carSession.timerId = null;
   stopCarRecognition();
-  const sec = carSession.startMs ? (Date.now() - carSession.startMs) / 1000 : 0;
+  const sec = getCarElapsedSec();
   const picked = btnEl.dataset.ans;
   const ok = picked === carSession.currentAns;
   finalizeCarAnswer(ok, picked, sec, btnEl);
@@ -2328,7 +2430,7 @@ function submitCarDontKnow() {
   clearInterval(carSession.timerId);
   carSession.timerId = null;
   stopCarRecognition();
-  const sec = carSession.startMs ? (Date.now() - carSession.startMs) / 1000 : 11;
+  const sec = Math.max(11, getCarElapsedSec());
   finalizeCarAnswer(false, "わからない", sec, null);
 }
 
@@ -2398,6 +2500,7 @@ function toggleCarMic() {
   if (carIsSpeaking) {
     stopSpeech();
     carIsSpeaking = false;
+    if (carSession.running && !carSession.answered) startCarTimer();
   }
   try {
     const rec = new Ctor();
@@ -2488,7 +2591,7 @@ function handleCarVoiceTranscript(alts) {
     clearInterval(carSession.timerId);
     carSession.timerId = null;
     stopCarRecognition();
-    const sec = carSession.startMs ? (Date.now() - carSession.startMs) / 1000 : 11;
+    const sec = getCarElapsedSec();
     finalizeCarAnswer(true, "口頭: " + primary, sec, null);
     return;
   }
@@ -3891,10 +3994,55 @@ function syncSettingsUi() {
     const vr = document.getElementById(p + "-voice-rate");
     if (vr) vr.value = String(appState.voiceRate || 1.0);
   });
+  const crLines = Object.keys(appState.customReadings || {}).map(k => k + "=" + appState.customReadings[k]).join("\n");
+  ["pc", "modal"].forEach(p => {
+    const cr = document.getElementById(p + "-custom-readings");
+    if (cr) cr.value = crLines;
+  });
   ["10", "08", "06"].forEach(k => {
     const btn = document.getElementById("car-spd-" + k);
     if (btn) btn.classList.toggle("btn-primary", Math.abs(appState.voiceRate - Number(k) / 10) < 0.05);
   });
+}
+
+function parseCustomReadingsText(raw) {
+  const obj = {};
+  String(raw || "").split(/\r?\n/).forEach(line => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const eqIdx = trimmed.indexOf("=") >= 0 ? trimmed.indexOf("=") : trimmed.indexOf("＝");
+    if (eqIdx <= 0) return;
+    const k = trimmed.slice(0, eqIdx).trim();
+    const v = trimmed.slice(eqIdx + 1).trim();
+    if (k && v) obj[k] = v;
+  });
+  return obj;
+}
+
+function saveCustomReadingsFrom(src) {
+  const ta = document.getElementById(src + "-custom-readings");
+  if (!ta) return;
+  appState.customReadings = parseCustomReadingsText(ta.value);
+  cachedCustomSig = "";
+  syncSettingsUi();
+  persistState();
+  const cnt = Object.keys(appState.customReadings).length;
+  setAdminFeedback(src, "読み上げ辞書を保存しました（登録" + cnt + "件）。");
+  showSyncBanner("読み上げ辞書を保存しました（登録" + cnt + "件）。");
+}
+
+function testCustomReadingsFrom(src) {
+  const ta = document.getElementById(src + "-custom-readings");
+  if (!ta) return;
+  const parsed = parseCustomReadingsText(ta.value);
+  const firstKey = Object.keys(parsed)[0];
+  if (!firstKey) {
+    speakJapanese("地方公共団体の首長は、二元代表制のもとで住民が直接選挙します。");
+    return;
+  }
+  appState.customReadings = Object.assign({}, appState.customReadings || {}, parsed);
+  cachedCustomSig = "";
+  speakJapanese(firstKey);
 }
 function saveGasUrlFrom(src) {
   const inp = document.getElementById(src + "-gas-url");
@@ -3950,11 +4098,11 @@ function copyNotebookLmLog() {
   copyTextToClipboard(lines.join("\n"), "NotebookLM追記用ログをコピーしました。");
 }
 function copyFullBackupJson() {
-  const backup = { logs: appState.logs, unsentQueue: appState.unsentQueue, printSets: appState.printSets, printCounter: appState.printCounter, diagrams: appState.diagrams };
+  const backup = { logs: appState.logs, unsentQueue: appState.unsentQueue, printSets: appState.printSets, printCounter: appState.printCounter, diagrams: appState.diagrams, customReadings: appState.customReadings };
   copyTextToClipboard(JSON.stringify(backup), "全学習履歴データ(JSON)をコピーしました。");
 }
 function exportJsonBackupFile() {
-  const backup = { logs: appState.logs, unsentQueue: appState.unsentQueue, printSets: appState.printSets, printCounter: appState.printCounter, diagrams: appState.diagrams };
+  const backup = { logs: appState.logs, unsentQueue: appState.unsentQueue, printSets: appState.printSets, printCounter: appState.printCounter, diagrams: appState.diagrams, customReadings: appState.customReadings };
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -3977,6 +4125,7 @@ function importManualLog(src) {
         appState.logs = Object.values(byId).sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
         if (parsed.printSets) appState.printSets = Object.assign({}, appState.printSets, parsed.printSets);
         if (parsed.diagrams) appState.diagrams = Object.assign({}, appState.diagrams, parsed.diagrams);
+        if (parsed.customReadings) { appState.customReadings = Object.assign({}, appState.customReadings, parsed.customReadings); cachedCustomSig = ""; }
         recomputeMasteryFromHistory();
         persistState();
         refreshAllViews();
