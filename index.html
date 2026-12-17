@@ -809,10 +809,10 @@ table.data-table th {
               <div>
                 <label class="label" for="car-mastery-filter">習熟度フィルター</label>
                 <select class="select" id="car-mastery-filter">
+                  <option value="all" selected>すべて</option>
                   <option value="exclude3">★3（卒業済み）を除外</option>
                   <option value="only0">★0優先</option>
                   <option value="1to2">★1〜2仕上げ</option>
-                  <option value="all">すべて</option>
                 </select>
               </div>
             </div>
@@ -901,10 +901,10 @@ table.data-table th {
               <div id="study-mastery-wrap">
                 <label class="label" for="study-mastery">習熟度フィルター</label>
                 <select class="select" id="study-mastery">
+                  <option value="all" selected>すべて</option>
                   <option value="exclude3">★3（卒業済み）を除外</option>
                   <option value="only0">★0優先</option>
                   <option value="1to2">★1〜2仕上げ</option>
-                  <option value="all">すべて</option>
                 </select>
               </div>
               <div id="study-mistag-wrap" class="hidden">
@@ -921,7 +921,6 @@ table.data-table th {
                 <label class="label" for="study-answer-type">解答方式</label>
                 <select class="select" id="study-answer-type">
                   <option value="choice">4択</option>
-                  <option value="fill">穴埋め（4択で重要語句を選択）</option>
                   <option value="typing">記述・一問一答（タイピング）</option>
                 </select>
               </div>
@@ -976,10 +975,10 @@ table.data-table th {
               <div>
                 <label class="label" for="print-mastery">習熟度フィルター</label>
                 <select class="select" id="print-mastery">
+                  <option value="all" selected>すべて</option>
                   <option value="exclude3">★3（卒業済み）を除外</option>
                   <option value="only0">★0優先</option>
                   <option value="1to2">★1〜2仕上げ</option>
-                  <option value="all">すべて</option>
                 </select>
               </div>
               <div>
@@ -2755,7 +2754,7 @@ function renderStudyQuestion() {
   }
 
   const q = studySession.list[studySession.idx];
-  const ansType = document.getElementById("study-answer-type").value; // choice | fill | typing
+  const ansType = document.getElementById("study-answer-type").value; // choice | typing
   const dir = document.getElementById("study-dir").value;
   const mInfo = masteryMap[q.id] || { level: 0 };
   studySession.answered = false;
@@ -2766,7 +2765,7 @@ function renderStudyQuestion() {
   let targetAns = q.term;
   let modeKey = "study_choice";
 
-  if (ansType === "choice") {
+  if (ansType !== "typing") {
     modeKey = "study_choice";
     if (dir === "term_to_content") {
       promptHtml = `<p class="quiz-prompt-ja">「${escapeHtml(q.term)}」の説明として正しいものはどれですか。</p>`;
@@ -2779,21 +2778,6 @@ function renderStudyQuestion() {
       targetAns = q.term;
       studySession.currentChoices = shuffleArray([q.term].concat(q.termDistractors));
     }
-    inputHtml = `
-      <div class="choices-grid" id="study-choices-wrap">
-        ${studySession.currentChoices.map((ch, i) => `<button type="button" class="btn choice-btn" data-ans="${escapeAttr(ch)}" onclick="submitStudyChoice(this)"><span class="badge" style="margin-right:6px;">${i + 1}</span><span>${escapeHtml(ch)}</span></button>`).join("")}
-      </div>
-      <button type="button" class="btn btn-soft" id="study-dontknow-btn" onclick="submitStudyDontKnow()">わからない（答えを見る）</button>
-    `;
-  } else if (ansType === "fill") {
-    modeKey = "fill";
-    promptHtml = `
-      <p class="quiz-prompt-ja">${escapeHtml(q.fillPrompt)}</p>
-      <p class="quiz-blank-line">${escapeHtml(q.fillBlankLine)}</p>
-    `;
-    promptSpeak = q.fillPrompt + "。" + q.fillBlankLine;
-    targetAns = q.fillAns;
-    studySession.currentChoices = shuffleArray(q.fillChoices.slice());
     inputHtml = `
       <div class="choices-grid" id="study-choices-wrap">
         ${studySession.currentChoices.map((ch, i) => `<button type="button" class="btn choice-btn" data-ans="${escapeAttr(ch)}" onclick="submitStudyChoice(this)"><span class="badge" style="margin-right:6px;">${i + 1}</span><span>${escapeHtml(ch)}</span></button>`).join("")}
@@ -2824,7 +2808,7 @@ function renderStudyQuestion() {
   studySession.currentModeKey = modeKey;
 
   const diagHtml = renderQuestionDiagramHtml(q);
-  const typeLabel = ansType === "choice" ? "4択" : (ansType === "fill" ? "穴埋め" : "記述");
+  const typeLabel = ansType === "typing" ? "記述" : "4択";
 
   stage.innerHTML = `
     <div class="panel quiz-card">
